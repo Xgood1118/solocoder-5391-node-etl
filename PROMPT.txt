@@ -1,0 +1,76 @@
+业务上有个数据迁移的活，要把老的 CSV/JSON 数据导到新的系统里。原来是用 Python 脚本硬编码搞的，但每次数据格式一改就重写一次太蠢了，所以想搞个配置化的 ETL 管道，以后改格式改字段加规则直接改配置文件就行，不用动代码。技术栈用 Node.js + Express，团队里写 JS 的人多维护起来顺手。
+
+整体分三块：抽取（Extractor）、转换（Transformer）、加载（Loader）。每一块都是独立的模块，可以单独替换实现。Extractor 负责从源头读数据，支持 CSV 和 JSON 两种源头，CSV 用 csv-parse 那个库，JSON 直接 fs.readFile 读 JSON 数组。Extractor 接口统一：async read() 返回一个可迭代的记录流，每条记录是个普通 JS 对象。
+
+Transformer 拿到原始记录后按规则转换。规则用 JS 函数的形式写在配置文件里，比如：
+module.exports = {
+  fields: {
+    user_id: row => row.uid,
+    user_name: row => row.name.trim(),
+    created_at: row => new Date(row.ts).toISOString(),
+    is_active: row => row.status === 'active' ? 1 : 0
+  }
+}
+除了字段映射，还支持过滤（filter 规则返回 false 的记录丢掉）、衍生字段（derived）、数据清洗（trim、lowercase、null 转空字符串这种）。转换这一步可以串多个 transformer，按顺序处理。
+
+Loader 把转换完的数据写出去。Loader 也支持多种：写到 JSON 文件、写到 CSV 文件、HTTP POST 到一个接口、写到 SQLite 数据库。Loader 接口是 async write(records) 和 async flush()。
+
+调度器（Scheduler）部分：用户可以定义多个 pipeline，每个 pipeline 有名字、源、转换链、目标、调度规则。调度规则支持手动触发、定时（cron）、文件监听（源文件变化时自动跑一次）。用 node-cron 做定时，chokidar 做文件监听。跑任务的时候要把任务状态记到磁盘上：待跑、跑中、成功、失败、重试中。失败的 pipeline 可以配置重试次数和重试间隔。
+
+增量同步是个关键能力。如果源数据有 updated_at 这种字段，pipeline 可以只拉上次同步之后变化的数据。系统要记录每个 pipeline 的最后一次成功时间戳（或者 watermark），下次跑的时候用这个时间戳作为查询条件。Watermark 存在本地 SQLite 文件里，重启不丢。
+
+断点续传也要有，pipeline 跑到一半挂了的话，重启要能从断点继续而不是从头跑。实现思路是 Loader 写一批数据就更新一次 checkpoint（每 100 条记一次），重启时先读 checkpoint，从 checkpoint 之后继续。
+
+错误处理这块：单条记录转换失败不能直接让整个 pipeline 挂掉，要有个 dead letter 队列，把失败的记录存到专门的 dead_letters/ 目录里，附带错误信息。pipeline 跑完之后给个报告：总共处理多少条、成功的多少、失败的多少、跳过多少、耗时多少。报告可以输出到控制台也可以写文件。
+
+配置文件格式用 YAML，pipeline 之间用 --- 分隔。配置示例：
+name: users_migration
+source:
+  type: csv
+  path: ./data/users.csv
+  encoding: utf-8
+transforms:
+  - type: fieldMap
+    mapping: { ... }
+  - type: filter
+    rule: "row => row.age >= 18"
+sink:
+  type: http
+  url: https://api.example.com/users
+  method: POST
+  batchSize: 50
+schedule:
+  type: cron
+  expression: "0 2 * * *"
+retry:
+  maxAttempts: 3
+  interval: 60000
+
+API 部分：Express 起一个 HTTP 服务，提供 GET /pipelines 列表、POST /pipelines/<name>/run 手动触发、GET /pipelines/<name>/status 查状态、GET /pipelines/<name>/history 查历史运行记录、GET /dead-letters 查失败记录。鉴权用简单的 Bearer Token 写在 .env 里。
+
+代码目录：src/extractors、src/transformers、src/loaders、src/scheduler、src/api、src/utils、config/、data/。每个模块用 class 实现，方便扩展新类型。
+
+任务状态、watermark、checkpoint 统一存到 data/state.db（SQLite）。跑任务的 worker 进程和 API 进程可以分开部署（用 child_process 跑任务），API 进程负责管理。
+
+数据转换里有个隐藏的坑：CSV 字段里有换行符（被双引号包起来的多行文本）很常见，csv-parse 库默认能处理但要开启 relax_column_count 之类的容错。日期格式多种多样（2026-06-09、06/09/2026、June 9 2026、Unix 时间戳）也要尽量容错解析，解析失败落到一个专门的 invalid_dates 桶里。数字里有逗号分隔符（1,234,567）也要处理。
+
+数据质量检查是 ETL 重要一环。每个 pipeline 可以配置校验规则：
+required_fields: [user_id, email]  # 必填字段，缺了就丢到 dead letter
+unique_fields: [user_id]  # 唯一字段，重复就只保留第一条
+field_types:
+  user_id: integer
+  email: string
+  age: integer
+校验失败的记录不写到目标但记日志。统计接口 /api/pipelines/<name>/quality 可以查这次跑的数据质量报告。
+
+转换步骤支持 JavaScript 沙箱执行自定义函数。用户写的转换函数要在 vm.runInNewContext 里执行，timeout 5 秒防卡死。沙箱里要禁用 fs、net、process 这些危险模块的访问。
+
+源端和目标端的字段名映射如果做得好用 GUI 就更好了，但这是命令行就先不做，配置文件里 mapping 写清楚就行。
+
+实时监控 dashboard：API 进程可以起一个简单的 web 页面，实时显示正在跑的 pipeline、进度条、错误率。WebSocket 推送更新。或者更简单点——SSE 服务端推送也够用。
+
+日志结构化：每个 pipeline 的运行日志写到独立文件 logs/<pipeline-name>/<run-id>.log，JSON 格式。日志聚合到 Loki 或者直接 grep 都方便。
+
+进程崩溃恢复：worker 进程如果在跑任务时挂掉，父进程要检测到然后重试。可以用 IPC 通道定期发心跳，3 次没收到就 kill 重启。
+
+性能：单条记录处理耗时控制在 1ms 以内。批量处理每批 100 条。CPU 密集的操作放到 worker_threads 池里跑避免阻塞事件循环。

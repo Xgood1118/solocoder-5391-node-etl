@@ -1,0 +1,77 @@
+name: users_migration
+source:
+  type: csv
+  path: ./data/users.csv
+  encoding: utf-8
+transforms:
+  - type: fieldMap
+    mapping:
+      user_id: uid
+      user_name: name
+      email: email
+      age: age
+      is_active: "row => row.status === 'active' ? 1 : 0"
+      created_at: "row => new Date(row.ts).toISOString()"
+      amount: amount
+  - type: cleansing
+    rules:
+      user_name:
+        - trim
+      amount:
+        - parseNumber
+  - type: filter
+    rule: "row => row.age >= 18"
+  - type: quality
+    required_fields:
+      - user_id
+      - email
+    unique_fields:
+      - user_id
+    field_types:
+      user_id: integer
+      age: integer
+      is_active: integer
+sink:
+  type: json
+  path: ./data/output/users.json
+schedule:
+  type: manual
+retry:
+  maxAttempts: 3
+  interval: 60000
+---
+name: products_import
+source:
+  type: json
+  path: ./data/products.json
+transforms:
+  - type: fieldMap
+    mapping:
+      product_id: id
+      name: product_name
+      price: price
+      category: category
+      created_date: created
+  - type: cleansing
+    rules:
+      name:
+        - trim
+      price:
+        - parseNumber
+  - type: quality
+    required_fields:
+      - product_id
+      - name
+    field_types:
+      product_id: integer
+      price: float
+sink:
+  type: sqlite
+  dbPath: ./data/output/products.db
+  tableName: products
+  primaryKey: product_id
+schedule:
+  type: manual
+retry:
+  maxAttempts: 2
+  interval: 30000

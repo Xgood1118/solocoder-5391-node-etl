@@ -1,0 +1,6 @@
+[
+  {"id": 2001, "product_name": "Widget A", "price": "29.99", "category": "electronics", "created": "2026-01-15"},
+  {"id": 2002, "product_name": "Gadget B", "price": "49,999.99", "category": "electronics", "created": "2026-03-20"},
+  {"id": 2003, "product_name": "Tool C", "price": "15.00", "category": "hardware", "created": "2026-05-10"},
+  {"id": 2004, "product_name": "Device D", "price": "199.95", "category": "electronics", "created": "2026-06-01"}
+]

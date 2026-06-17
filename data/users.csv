@@ -1,0 +1,9 @@
+uid,name,email,age,status,ts,amount
+1001,"Alice Wang",alice@example.com,28,active,2026-06-10T08:00:00Z,"1,234.56"
+1002,"Bob Li",bob@example.com,35,active,2026-06-11T09:30:00Z,"2,500.00"
+1003,"Charlie Zhang",charlie@example.com,17,inactive,2026-06-12T10:15:00Z,"300.00"
+1004,"Diana Chen",diana@example.com,42,active,2026-06-13T11:45:00Z,"5,678.90"
+1005,"  Eve Zhao  ",eve@example.com,25,active,2026-06-14T14:00:00Z,"999.99"
+1006,,missing@example.com,30,active,2026-06-15T16:20:00Z,"100.00"
+1007,"Grace Liu",grace@example.com,33,inactive,June 15 2026,"1,000.00"
+1008,"Alice Wang",alice-dupe@example.com,29,active,2026-06-16T08:00:00Z,"500.00"

@@ -1,0 +1,1 @@
+SqliteLoader缺UPSERT二次跑爆UNIQUE。quality API不工作(validator未暴露)。workerPool/processManager写了未调用,incremental用当前时间非源max,checkpoint失败不清理。
