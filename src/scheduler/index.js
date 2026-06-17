@@ -2,6 +2,7 @@ const cron = require('node-cron');
 const chokidar = require('chokidar');
 const { Pipeline } = require('./pipeline');
 const { StateManager } = require('../utils/stateManager');
+const { WorkerPool } = require('../utils/workerPool');
 
 class Scheduler {
   constructor(pipelineConfigs, stateDbPath) {
@@ -11,8 +12,11 @@ class Scheduler {
     this.watchers = [];
     this.runningJobs = new Map();
 
+    const poolSize = parseInt(process.env.WORKER_POOL_SIZE, 10) || 0;
+    this.workerPool = poolSize > 0 ? new WorkerPool(poolSize) : null;
+
     for (const config of pipelineConfigs) {
-      const pipeline = new Pipeline(config, this.stateManager);
+      const pipeline = new Pipeline(config, this.stateManager, this.workerPool);
       this.pipelines.set(config.name, pipeline);
 
       if (config.schedule) {
@@ -119,8 +123,7 @@ class Scheduler {
   getQualityReport(name) {
     const pipeline = this.pipelines.get(name);
     if (!pipeline) return null;
-    const qv = pipeline._lastQualityValidator;
-    return qv ? qv.getReport() : null;
+    return pipeline.lastQualityReport;
   }
 
   shutdown() {
@@ -134,6 +137,7 @@ class Scheduler {
       const pipeline = this.pipelines.get(name);
       if (pipeline) pipeline.abort();
     }
+    if (this.workerPool) this.workerPool.terminate();
     this.stateManager.close();
   }
 }

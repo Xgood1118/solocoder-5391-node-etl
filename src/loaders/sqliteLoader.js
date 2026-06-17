@@ -49,7 +49,7 @@ class SqliteLoader extends BaseLoader {
     const keys = Object.keys(records[0]);
     const placeholders = keys.map(() => '?').join(', ');
     const columns = keys.map((k) => `"${k}"`).join(', ');
-    const sql = `INSERT INTO "${this.tableName}" (${columns}) VALUES (${placeholders})`;
+    const sql = `INSERT OR REPLACE INTO "${this.tableName}" (${columns}) VALUES (${placeholders})`;
 
     const insert = this.db.prepare(sql);
     const transaction = this.db.transaction((rows) => {

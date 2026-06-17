@@ -46,11 +46,11 @@ function createRouter(scheduler) {
     if (!pipeline) {
       return res.status(404).json({ error: `Pipeline not found: ${req.params.name}` });
     }
-    const qv = pipeline._lastQualityValidator;
+    const qv = pipeline.lastQualityReport;
     if (!qv) {
       return res.json({ message: 'No quality validator configured or no run yet' });
     }
-    res.json(qv.getReport());
+    res.json(qv);
   });
 
   router.get('/dead-letters', (req, res) => {

@@ -11,14 +11,16 @@ const QualityValidator = require('../transformers/qualityValidator');
 const BATCH_SIZE = parseInt(process.env.BATCH_SIZE, 10) || 100;
 
 class Pipeline {
-  constructor(config, stateManager) {
+  constructor(config, stateManager, workerPool) {
     this.name = config.name;
     this.config = config;
     this.stateManager = stateManager;
+    this.workerPool = workerPool;
     this.status = 'idle';
     this.currentRunId = null;
     this.abortController = null;
     this.sseClients = [];
+    this.lastQualityReport = null;
   }
 
   async run() {
@@ -36,6 +38,8 @@ class Pipeline {
     let success = 0;
     let failed = 0;
     let skipped = 0;
+
+    let maxIncrementalValue = null;
 
     try {
       const sourceConfig = { ...this.config.source };
@@ -63,6 +67,8 @@ class Pipeline {
       let batch = [];
       let recordIndex = -1;
 
+      const incrementalField = this.config.incremental?.field || null;
+
       logger.info('Pipeline started', { startIndex });
 
       for await (const rawRecord of extractor.read()) {
@@ -78,6 +84,13 @@ class Pipeline {
         }
 
         total++;
+
+        if (incrementalField && rawRecord[incrementalField] != null) {
+          const val = rawRecord[incrementalField];
+          if (maxIncrementalValue === null || val > maxIncrementalValue) {
+            maxIncrementalValue = val;
+          }
+        }
 
         try {
           const transformed = await transformChain.process(rawRecord);
@@ -113,15 +126,16 @@ class Pipeline {
       const qualityValidator = transformChain.transformers.find(t => t instanceof QualityValidator);
       if (qualityValidator) {
         const qReport = qualityValidator.getReport();
+        this.lastQualityReport = qReport;
         logger.info('Quality report', qReport);
         for (const dl of qualityValidator.getDeadLetters()) {
           this._writeDeadLetter(this.name, runId, dl.record, dl.reason);
         }
       }
 
-      if (this.config.incremental && this.config.incremental.field) {
-        const wmValue = new Date().toISOString();
-        this.stateManager.setWatermark(this.name, this.config.incremental.field, wmValue);
+      if (incrementalField && maxIncrementalValue !== null) {
+        this.stateManager.setWatermark(this.name, incrementalField, maxIncrementalValue);
+        logger.info('Watermark updated', { field: incrementalField, value: maxIncrementalValue });
       }
 
       this.stateManager.clearCheckpoint(this.name, runId);
@@ -133,6 +147,7 @@ class Pipeline {
     } catch (err) {
       this.status = 'failed';
       this.stateManager.setPipelineState(this.name, 'failed', runId);
+      this.stateManager.clearCheckpoint(this.name, runId);
       logger.error('Pipeline failed', { error: err.message, stack: err.stack });
       throw err;
     } finally {
